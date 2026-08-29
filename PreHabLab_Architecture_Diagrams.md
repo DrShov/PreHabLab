@@ -18,9 +18,12 @@ graph TB
 
     subgraph "Yandex Cloud"
         GATE[Yandex API Gateway]
-        API[Yandex Serverless Containers\nREST API]
+        API[Закрытый Serverless Container\nNestJS REST API]
+        WORKER[Закрытый Serverless Container\nочередь и фоновые задачи]
         PG[(Managed Service for PostgreSQL)]
         STORAGE[Yandex Object Storage]
+        MQ[Yandex Message Queue]
+        POSTBOX[Yandex Cloud Postbox]
         LOCKBOX[Yandex Lockbox]
         LOGS[Logging + Monitoring]
         AI[Yandex AI Studio\nYandexGPT и мультимодальная модель]
@@ -39,12 +42,20 @@ graph TB
     LOCAL --> OUTBOX
     OUTBOX -->|HTTPS при наличии сети| GATE
     GATE --> API
-    API --> PG
+    API -->|приватная сеть| PG
     API --> STORAGE
+    API --> MQ
+    MQ --> WORKER
+    WORKER -->|приватная сеть| PG
+    WORKER --> STORAGE
+    WORKER --> POSTBOX
     API --> LOCKBOX
+    WORKER --> LOCKBOX
     API --> LOGS
+    WORKER --> LOGS
     API --> AI
-    API --> PORTAL
+    WORKER --> AI
+    PORTAL -->|погашает одноразовую сессию и создаёт платёж| API
     PORTAL --> YOOKASSA
     YOOKASSA -->|webhook платежа| GATE
 ```
@@ -53,7 +64,7 @@ graph TB
 
 ```mermaid
 graph TB
-    UI[Экран / Widget] --> VM[ViewModel]
+    UI[Экран] --> VM[ViewModel]
     VM --> UC[Use Cases]
     UC --> REPO[Repository interface]
 
@@ -137,7 +148,7 @@ sequenceDiagram
     App-->>User: Обновляет кольца, HP и термометр локально
     Note over App,Queue: Нет сети: данные остаются на устройстве
     App->>API: POST /sync/batch при появлении сети
-    API->>PG: Идемпотентно сохраняет операции
+    API->>PG: Идемпотентно сохраняет операции и проверяет base_version
     PG-->>API: Подтверждения и изменения
     API-->>App: acknowledged IDs, changes, next cursor
     App->>DB: Применяет изменения и курсор
@@ -150,16 +161,26 @@ sequenceDiagram
 sequenceDiagram
     participant App
     participant API as API в Yandex Cloud
-    participant Store as Object Storage
+    participant Store as Object Storage (quarantine)
+    participant Queue as Message Queue
+    participant Worker as Закрытый worker
     participant AI as Yandex AI Studio
     participant DB as PostgreSQL
 
-    App->>API: POST /tracking/protein/photo
-    API->>Store: Сохраняет фото
-    API->>AI: Мультимодальный запрос + JSON-схема
-    AI-->>API: Белок, confidence, описание
-    API->>DB: Сохраняет запись и пересчитывает HP
-    API-->>App: Результат с возможностью исправления
+    App->>API: POST /media/upload-sessions
+    API-->>App: media_asset_id + одноразовый URL
+    App->>Store: Загружает фото только в свой quarantine-объект
+    App->>API: POST /media/upload-sessions/{id}/complete
+    API->>Queue: Задача проверки и анализа
+    Queue->>Worker: Обработка
+    Worker->>Store: Проверяет, очищает EXIF и помещает в READY/REJECTED
+    Worker->>AI: Мультимодальный запрос + JSON-схема
+    AI-->>Worker: Предложение белка, confidence, описание
+    Worker->>DB: Сохраняет только результат анализа
+    App->>API: GET photo-analysis
+    API-->>App: Результат для ручной проверки
+    App->>API: POST photo-analysis/{id}/confirm
+    API->>DB: Создаёт запись и пересчитывает HP
 ```
 
 ## 7. Подписка и ЮKassa
@@ -172,6 +193,7 @@ sequenceDiagram
     participant Portal as prehablab.ru
     participant YK as ЮKassa
     participant DB as PostgreSQL
+    participant Verify as API ЮKassa
 
     App->>API: Регистрация
     API->>DB: Создаёт TRIAL на 72 часа
@@ -182,8 +204,10 @@ sequenceDiagram
     User->>Portal: Открывает портал и выбирает тариф
     Portal->>YK: Создаёт платёж
     User->>YK: Подтверждает оплату
-    YK->>API: POST /webhooks/yookassa
-    API->>DB: Проверяет и активирует подписку
+    YK->>API: POST /webhooks/yookassa (разрешённый IP)
+    API->>Verify: Получает актуальный платёж по payment_id
+    Verify-->>API: Статус, сумма, валюта, metadata
+    API->>DB: Идемпотентно проверяет и активирует подписку
     App->>API: GET /subscriptions/me
     API-->>App: ACTIVE
 ```
