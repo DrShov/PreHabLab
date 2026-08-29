@@ -8,8 +8,11 @@ graph TB
         IOS[iOS app]
         AND[Android app]
         LOCAL[(Зашифрованная локальная БД)]
+        IOS_HEALTH[Apple Health / HealthKit]
+        AND_HEALTH[Health Connect]
         IOS_PED[Core Motion / CMPedometer]
         AND_PED[SensorManager / TYPE_STEP_COUNTER]
+        NOTIFY[Локальные уведомления]
         OUTBOX[Очередь offline-операций]
     end
 
@@ -23,12 +26,16 @@ graph TB
         AI[Yandex AI Studio\nYandexGPT и мультимодальная модель]
     end
 
+    PORTAL[prehablab.ru\nпортал подписки]
     YOOKASSA[ЮKassa]
 
     IOS --> LOCAL
     AND --> LOCAL
+    IOS_HEALTH --> LOCAL
+    AND_HEALTH --> LOCAL
     IOS_PED --> LOCAL
     AND_PED --> LOCAL
+    LOCAL --> NOTIFY
     LOCAL --> OUTBOX
     OUTBOX -->|HTTPS при наличии сети| GATE
     GATE --> API
@@ -37,7 +44,8 @@ graph TB
     API --> LOCKBOX
     API --> LOGS
     API --> AI
-    API --> YOOKASSA
+    API --> PORTAL
+    PORTAL --> YOOKASSA
     YOOKASSA -->|webhook платежа| GATE
 ```
 
@@ -51,7 +59,9 @@ graph TB
 
     REPO -.implements.-> REPO_IMPL[Repository implementation]
     REPO_IMPL --> LOCAL[Local data source\nзашифрованная БД]
-    REPO_IMPL --> PED[Device pedometer source]
+    REPO_IMPL --> HEALTH[Health data source\nHealthKit / Health Connect]
+    REPO_IMPL --> PED[Fallback pedometer source]
+    REPO_IMPL --> NOTIFY[Local notification scheduler]
     REPO_IMPL --> REMOTE[Remote data source\nAPI client]
     LOCAL --> OUTBOX[Sync outbox]
     OUTBOX --> SYNC[Sync worker]
@@ -63,16 +73,18 @@ graph TB
 ```mermaid
 graph TB
     DASH[Главная]
-    COUNTDOWN[До операции: X дней]
+    PHASE[Фаза: до операции /\nдень операции / образ жизни]
     RINGS[Три концентрических кольца\nшаги / белок / события]
     BANK[Сердце-копилка\nобщие HP]
+    RECOVERY[Термометр стресса\nВСР + ЧСС в покое]
     DAY[Сегодня: 0–4,5 HP\nтри вклада]
     CHART[health-graph\nежедневные HP 0–4,5]
     SYNC[Статус синхронизации]
 
-    DASH --> COUNTDOWN
+    DASH --> PHASE
     DASH --> RINGS
     RINGS --> BANK
+    DASH --> RECOVERY
     DASH --> DAY
     DASH --> CHART
     DASH --> SYNC
@@ -111,18 +123,18 @@ flowchart LR
 sequenceDiagram
     participant User as Пользователь
     participant App as Приложение
-    participant Ped as Встроенный шагомер
+    participant Health as Часы / системное здоровье
     participant DB as Локальная БД
     participant Queue as Outbox
     participant API as API в Yandex Cloud
     participant PG as PostgreSQL
 
-    User->>App: Открывает трекер шагов
-    App->>Ped: Читает шаги за день
-    Ped-->>App: Снимок шагов
-    App->>DB: Сохраняет прогресс и снимок
-    App->>Queue: Добавляет PEDOMETER_SNAPSHOT с UUID
-    App-->>User: Обновляет кольцо и HP локально
+    User->>App: Открывает дашборд
+    App->>Health: Читает шаги, ВСР и ЧСС в покое
+    Health-->>App: Дневные агрегаты
+    App->>DB: Сохраняет прогресс, показатели и журнал уведомлений
+    App->>Queue: Добавляет операции с UUID
+    App-->>User: Обновляет кольца, HP и термометр локально
     Note over App,Queue: Нет сети: данные остаются на устройстве
     App->>API: POST /sync/batch при появлении сети
     API->>PG: Идемпотентно сохраняет операции
@@ -157,15 +169,18 @@ sequenceDiagram
     participant User
     participant App
     participant API as API в Yandex Cloud
+    participant Portal as prehablab.ru
     participant YK as ЮKassa
     participant DB as PostgreSQL
 
     App->>API: Регистрация
     API->>DB: Создаёт TRIAL на 72 часа
     User->>App: Оформляет подписку после trial
-    App->>API: POST /subscriptions/checkout
-    API->>YK: Создаёт платёж
-    YK-->>App: confirmation_url через API
+    App->>API: POST /subscriptions/portal-sessions
+    API->>DB: Сохраняет хеш одноразовой сессии
+    API-->>App: portal_url на prehablab.ru
+    User->>Portal: Открывает портал и выбирает тариф
+    Portal->>YK: Создаёт платёж
     User->>YK: Подтверждает оплату
     YK->>API: POST /webhooks/yookassa
     API->>DB: Проверяет и активирует подписку
