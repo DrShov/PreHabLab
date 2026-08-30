@@ -1,0 +1,22 @@
+{
+  "expo": {
+    "name": "ПреабЛаб",
+    "slug": "prehablab",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "scheme": "prehablab",
+    "assetBundlePatterns": ["**/*"],
+    "splash": {
+      "image": "./assets/brand/prehablab-logo.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "edgeToEdgeEnabled": true
+    }
+  }
+}

@@ -1,0 +1,23 @@
+# Временные файлы Windows
+~$*
+*.tmp
+desktop.ini
+
+# Личные документы
+*.docx
+*.pptx
+*.xlsx
+*.lnk
+*.mp3
+*.html.txt
+
+# Рабочие папки
+ДИССЕР/
+Категория/
+Новая папка/
+C sharp/
+control/
+control_work/
+DIGITAL IMMORTAL/
+project/
+Python/
